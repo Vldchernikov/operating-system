@@ -90,7 +90,7 @@ static int open_listener(int port)
     return listener;
 }
 
-static int accept_client(int listener, bool clients[])
+static int accept_client(int listener, int clients[], size_t *client_count)
 {
     int fd = accept(listener, NULL, NULL);
     if (fd == -1) {
@@ -112,7 +112,8 @@ static int accept_client(int listener, bool clients[])
         return 0;
     }
 
-    clients[fd] = true;
+    clients[*client_count] = fd;
+    ++(*client_count);
     printf("Клиент подключился, fd=%d.\n", fd);
     return 0;
 }
@@ -138,7 +139,8 @@ static bool read_client(int fd)
 
 static int run_server(int listener, const sigset_t *wait_mask)
 {
-    bool clients[FD_SETSIZE] = {false};
+    int clients[FD_SETSIZE];
+    size_t client_count = 0;
     int status = EXIT_SUCCESS;
 
     for (;;) {
@@ -146,12 +148,11 @@ static int run_server(int listener, const sigset_t *wait_mask)
         FD_ZERO(&readable);
         FD_SET(listener, &readable);
         int max_fd = listener;
-        for (int fd = 0; fd < FD_SETSIZE; ++fd) {
-            if (clients[fd]) {
-                FD_SET(fd, &readable);
-                if (fd > max_fd) {
-                    max_fd = fd;
-                }
+        for (size_t i = 0; i < client_count; ++i) {
+            int fd = clients[i];
+            FD_SET(fd, &readable);
+            if (fd > max_fd) {
+                max_fd = fd;
             }
         }
 
@@ -174,22 +175,26 @@ static int run_server(int listener, const sigset_t *wait_mask)
             break;
         }
 
-        for (int fd = 0; fd <= max_fd; ++fd) {
-            if (clients[fd] && FD_ISSET(fd, &readable) && !read_client(fd)) {
+        size_t remaining = 0;
+        for (size_t i = 0; i < client_count; ++i) {
+            int fd = clients[i];
+            if (FD_ISSET(fd, &readable) && !read_client(fd)) {
                 close(fd);
-                clients[fd] = false;
+            } else {
+                clients[remaining] = fd;
+                ++remaining;
             }
         }
-        if (FD_ISSET(listener, &readable) && accept_client(listener, clients) == -1) {
+        client_count = remaining;
+        if (FD_ISSET(listener, &readable) &&
+            accept_client(listener, clients, &client_count) == -1) {
             status = EXIT_FAILURE;
             break;
         }
     }
 
-    for (int fd = 0; fd < FD_SETSIZE; ++fd) {
-        if (clients[fd]) {
-            close(fd);
-        }
+    for (size_t i = 0; i < client_count; ++i) {
+        close(clients[i]);
     }
     return status;
 }
