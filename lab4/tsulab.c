@@ -1,5 +1,3 @@
-#define pr_fmt(fmt) "tsulab: " fmt
-
 #include <linux/compiler.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
@@ -35,6 +33,7 @@ static struct workqueue_struct *job_queue;
 static struct proc_dir_entry *tsu_entry;
 static DEFINE_MUTEX(progress_lock);
 static bool stopping;
+static const char queue_name[] = "tsulab_queue";
 
 static void run_stages(struct work_struct *work)
 {
@@ -42,41 +41,51 @@ static void run_stages(struct work_struct *work)
 	unsigned int stage;
 
 	for (stage = 1; stage <= job->stages; ++stage) {
-		if (READ_ONCE(stopping))
+		if (READ_ONCE(stopping)) {
+			if (stage > 1)
+				pr_info("work %u: cancelled after %u/%u stages\n",
+					job->id, stage - 1, job->stages);
 			return;
+		}
 
 		if (stage == 1) {
 			mutex_lock(&progress_lock);
 			job->started = true;
 			mutex_unlock(&progress_lock);
+			pr_info("work %u: started, %u stages\n", job->id, job->stages);
 		}
 
-		pr_info("job %u: stage %u/%u\n", job->id, stage, job->stages);
+		pr_info("work %u: stage %u/%u\n", job->id, stage, job->stages);
 		msleep(STAGE_MS);
 
 		mutex_lock(&progress_lock);
 		job->completed = stage;
 		mutex_unlock(&progress_lock);
 	}
+	pr_info("work %u: finished\n", job->id);
 }
 
 static int show_progress(struct seq_file *output, void *unused)
 {
 	unsigned int i;
 
-	seq_printf(output, "Jobs: %u, max_active: %u\n", job_count, MAX_ACTIVE);
+	seq_printf(output, "queue %s: max_active %d, works %u\n",
+		   queue_name, MAX_ACTIVE, job_count);
 	mutex_lock(&progress_lock);
 	for (i = 0; i < job_count; ++i) {
 		const struct staged_job *job = &jobs[i];
-		const char *status = "waiting";
+		unsigned int remaining = job->stages - job->completed;
 
-		if (job->completed == job->stages)
-			status = "finished";
-		else if (job->started)
-			status = "running";
-
-		seq_printf(output, "job %u: %s (%u/%u stages)\n", job->id, status,
-			   job->completed, job->stages);
+		if (remaining == 0) {
+			seq_printf(output, "work %u: finished, %u/%u stages\n",
+				   job->id, job->completed, job->stages);
+		} else if (job->started) {
+			seq_printf(output, "work %u: running, stage %u/%u, %u s left\n",
+				   job->id, job->completed + 1, job->stages, remaining);
+		} else {
+			seq_printf(output, "work %u: waiting, %u stages, %u s left\n",
+				   job->id, job->stages, remaining);
+		}
 	}
 	mutex_unlock(&progress_lock);
 	return 0;
@@ -86,7 +95,7 @@ static int __init tsu_jobs_init(void)
 {
 	unsigned int i;
 
-	job_queue = alloc_workqueue("tsu_stages", WQ_UNBOUND, MAX_ACTIVE);
+	job_queue = alloc_workqueue(queue_name, WQ_UNBOUND, MAX_ACTIVE);
 	if (!job_queue)
 		return -ENOMEM;
 
@@ -106,7 +115,9 @@ static int __init tsu_jobs_init(void)
 		return -ENOMEM;
 	}
 
-	pr_info("queued jobs: %u\n", job_count);
+	pr_info("Welcome to the Tomsk State University\n");
+	pr_info("queue %s: max_active %d, works %u\n", queue_name,
+		MAX_ACTIVE, job_count);
 	for (i = 0; i < job_count; ++i)
 		queue_work(job_queue, &jobs[i].work);
 	return 0;
@@ -114,6 +125,9 @@ static int __init tsu_jobs_init(void)
 
 static void __exit tsu_jobs_exit(void)
 {
+	unsigned int finished = 0;
+	unsigned int cancelled = 0;
+	unsigned int not_started = 0;
 	unsigned int i;
 
 	proc_remove(tsu_entry);
@@ -124,16 +138,22 @@ static void __exit tsu_jobs_exit(void)
 
 	for (i = 0; i < job_count; ++i) {
 		const struct staged_job *job = &jobs[i];
-		const char *result = "cancelled before start";
-
-		if (job->completed == job->stages)
-			result = "finished";
-		else if (job->started)
-			result = "cancelled";
-
-		pr_info("job %u: result: %s (%u/%u stages)\n", job->id, result,
-			job->completed, job->stages);
+		if (job->completed == job->stages) {
+			++finished;
+			pr_info("work %u: result: finished, %u/%u stages\n", job->id,
+				job->completed, job->stages);
+		} else if (job->started) {
+			++cancelled;
+			pr_info("work %u: result: cancelled, %u/%u stages\n", job->id,
+				job->completed, job->stages);
+		} else {
+			++not_started;
+			pr_info("work %u: result: cancelled before start\n", job->id);
+		}
 	}
+	pr_info("all works are over: finished %u, cancelled %u, not started %u\n",
+		finished, cancelled, not_started);
+	pr_info("Tomsk State University forever!\n");
 }
 
 module_init(tsu_jobs_init);
