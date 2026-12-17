@@ -1,5 +1,5 @@
-obj-m := tsulab.o
 KDIR ?= /lib/modules/$(shell uname -r)/build
+obj-m += tsulab.o
 
 .PHONY: all clean
 all:
