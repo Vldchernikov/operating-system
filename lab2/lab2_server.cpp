@@ -42,13 +42,6 @@ int create_listener(int port) {
         return -1;
     }
 
-    int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags == -1 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) {
-        std::perror("fcntl");
-        ::close(fd);
-        return -1;
-    }
-
     int one = 1;
     if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) == -1) {
         std::perror("setsockopt");
@@ -69,6 +62,13 @@ int create_listener(int port) {
 
     if (::listen(fd, SOMAXCONN) == -1) {
         std::perror("listen");
+        ::close(fd);
+        return -1;
+    }
+
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags == -1 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) {
+        std::perror("fcntl");
         ::close(fd);
         return -1;
     }
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
     }
 
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::printf("Сервер запущен на порту %d\n", port);
+    std::printf("Сервер слушает порт %d, PID %ld\n", port, static_cast<long>(::getpid()));
 
     int client_fd = -1;
     char buffer[kBufSize];
@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
         const int ready = ::pselect(max_fd + 1, &rfds, nullptr, nullptr, nullptr, &pselect_mask);
         const int wait_error = errno;
 
-        if (ready > 0) {
+        if (ready >= 0) {
             sigset_t blocked_mask;
             if (::sigprocmask(SIG_SETMASK, &pselect_mask, &blocked_mask) == -1 ||
                 ::sigprocmask(SIG_SETMASK, &blocked_mask, nullptr) == -1) {
@@ -172,7 +172,7 @@ int main(int argc, char **argv) {
 
         if (g_reload_req) {
             g_reload_req = 0;
-            std::printf("Получен SIGHUP\n");
+            std::printf("Получен сигнал SIGHUP\n");
         }
         if (g_terminate) {
             break;
@@ -193,7 +193,7 @@ int main(int argc, char **argv) {
             if (got > 0) {
                 std::printf("Получено байт: %zd\n", got);
             } else if (got == 0) {
-                std::printf("Клиент отключился\n");
+                std::printf("Клиент закрыл соединение\n");
                 ::close(client_fd);
                 client_fd = -1;
             } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
@@ -218,17 +218,19 @@ int main(int argc, char **argv) {
                 unsigned short peer_port = 0;
                 format_peer(peer, ip, sizeof(ip), peer_port);
 
-                if (client_fd != -1) {
-                    std::printf("Отклонено подключение %s:%u\n", ip,
-                                static_cast<unsigned>(peer_port));
+                std::printf("Новое соединение: %s:%u\n", ip,
+                            static_cast<unsigned>(peer_port));
+
+                if (incoming >= FD_SETSIZE) {
                     ::close(incoming);
-                } else if (incoming >= FD_SETSIZE) {
-                    std::fprintf(stderr, "incoming fd %d >= FD_SETSIZE, closing\n", incoming);
-                    ::close(incoming);
-                } else {
+                    std::printf("Соединение закрыто: дескриптор %d не помещается в fd_set\n",
+                                incoming);
+                } else if (client_fd == -1) {
                     client_fd = incoming;
-                    std::printf("Подключён клиент %s:%u\n", ip,
-                                static_cast<unsigned>(peer_port));
+                    std::printf("Соединение оставлено\n");
+                } else {
+                    ::close(incoming);
+                    std::printf("Соединение закрыто: клиент уже есть\n");
                 }
             }
         }
@@ -238,8 +240,7 @@ int main(int argc, char **argv) {
         ::close(client_fd);
     }
     ::close(listener);
-    if (exit_status == EXIT_SUCCESS) {
-        std::puts("Завершение работы");
-    }
+    ::sigprocmask(SIG_SETMASK, &saved_mask, nullptr);
+    std::printf("Завершение работы\n");
     return exit_status;
 }
