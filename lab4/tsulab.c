@@ -13,10 +13,10 @@
 #include <linux/workqueue.h>
 
 enum {
-	MIN_JOBS = 3,
-	MAX_JOBS = 5,
+	MIN_JOBS = 4,
+	MAX_JOBS = 6,
 	MIN_STAGES = 2,
-	MAX_STAGES = 4,
+	MAX_STAGES = 5,
 	STAGE_MS = 1000,
 	MAX_ACTIVE = 2,
 };

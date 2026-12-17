@@ -1,21 +1,22 @@
-#include <linux/cpumask.h>
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/timekeeping.h>
 
 static struct proc_dir_entry *tsu_entry;
 
-static int show_cpu_count(struct seq_file *output, void *unused)
+static int show_uptime(struct seq_file *output, void *unused)
 {
-	seq_printf(output, "Online logical CPUs: %u\n", num_online_cpus());
+	seq_printf(output, "Uptime: %lld seconds\n",
+		   (long long)ktime_get_boottime_seconds());
 	return 0;
 }
 
-static int __init tsu_cpu_init(void)
+static int __init tsu_uptime_init(void)
 {
-	tsu_entry = proc_create_single("tsulab", 0444, NULL, show_cpu_count);
+	tsu_entry = proc_create_single("tsulab", 0444, NULL, show_uptime);
 	if (!tsu_entry)
 		return -ENOMEM;
 
@@ -23,13 +24,13 @@ static int __init tsu_cpu_init(void)
 	return 0;
 }
 
-static void __exit tsu_cpu_exit(void)
+static void __exit tsu_uptime_exit(void)
 {
 	proc_remove(tsu_entry);
 	pr_info("Tomsk State University forever!\n");
 }
 
-module_init(tsu_cpu_init);
-module_exit(tsu_cpu_exit);
+module_init(tsu_uptime_init);
+module_exit(tsu_uptime_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Reports the number of online logical CPUs through /proc/tsulab");
+MODULE_DESCRIPTION("Reports Linux system uptime through /proc/tsulab");
