@@ -1,5 +1,6 @@
 KDIR ?= /lib/modules/$(shell uname -r)/build
-obj-m += tsulab.o
+obj-m += tsu_uptime.o
+tsu_uptime-y := tsulab.o
 
 .PHONY: all clean
 all:
